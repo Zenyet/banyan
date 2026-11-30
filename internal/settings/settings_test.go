@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,6 +86,35 @@ func TestSettingsRoundTrip(t *testing.T) {
 	d := Default()
 	if d.GitProgram() != "git" {
 		t.Errorf("GitProgram() = %q", d.GitProgram())
+	}
+}
+
+// The welcome list is virtual, so every repository opened is kept, newest
+// first, not just the last few.
+func TestAddRecentKeepsEveryRepository(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	old := current
+	current = nil
+	t.Cleanup(func() { current = old })
+
+	for i := range 30 {
+		AddRecent(filepath.Join("repos", fmt.Sprintf("repo-%02d", i)))
+	}
+	got := Get().Recent
+	if len(got) != 30 {
+		t.Fatalf("Recent has %d entries, want 30: %v", len(got), got)
+	}
+	if got[0] != filepath.Join("repos", "repo-29") || got[29] != filepath.Join("repos", "repo-00") {
+		t.Errorf("Recent = %v", got)
+	}
+
+	AddRecent(filepath.Join("repos", "repo-10"))
+	got = Get().Recent
+	if len(got) != 30 || got[0] != filepath.Join("repos", "repo-10") {
+		t.Errorf("after opening an old repository again: %v", got)
 	}
 }
 

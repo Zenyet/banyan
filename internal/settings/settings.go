@@ -17,10 +17,7 @@ import (
 	"github.com/Zenyet/banyan/internal/i18n"
 )
 
-const (
-	maxRecent   = 10
-	maxMessages = 20
-)
+const maxMessages = 20
 
 type ThemeChoice int
 
@@ -268,10 +265,10 @@ func findGit(lookPath func(string) (string, error), goos string, getenv func(str
 	return "git"
 }
 
+// AddRecent records repo as the most recent one, without a limit: the
+// welcome list is virtual, so keeping them all costs nothing.
 func AddRecent(repo string) {
-	Update(func(s *Settings) {
-		s.Recent = prepend(s.Recent, repo, maxRecent)
-	})
+	Update(func(s *Settings) { s.Recent = prepend(s.Recent, repo, 0) })
 }
 
 func RemoveRecent(repo string) {
@@ -286,7 +283,7 @@ func AddMessage(message string) {
 
 func prepend(list []string, item string, max int) []string {
 	list = append([]string{item}, without(list, item)...)
-	if len(list) > max {
+	if max > 0 && len(list) > max {
 		list = list[:max]
 	}
 	return list

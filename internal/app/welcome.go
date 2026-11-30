@@ -37,30 +37,69 @@ type recentHead struct {
 	ahead, behind int
 }
 
-// recentHeads holds each recent repository's branch by path; written on the
-// main thread only, through model.Post.
-var recentHeads = map[string]recentHead{}
+// recentHeads holds each recent repository's branch by path; made and
+// written on the main thread only, through model.Post.
+var recentHeads = map[string]*recentHeadState{}
 
-// loadRecentHeads reads each recent repository's branch in the background;
-// a folder that is not a repository is skipped.
-func loadRecentHeads(paths []string) {
-	for _, path := range paths {
-		if _, _, remote := git.ParseLocation(path); remote {
-			// Reading a remote repository's branch would connect, and
-			// perhaps ask for a password, just to fill in the list.
-			continue
+// recentHeadState is what the welcome list knows of a recent repository's
+// branch. The list is virtual, so a repository's branch is read when its
+// row is first drawn, not for every recent repository at once.
+type recentHeadState struct {
+	head    recentHead
+	ok      bool
+	failed  bool
+	loading bool
+	// stale asks for another read the next time the row is drawn, after
+	// the window came back to the front.
+	stale bool
+}
+
+// recentHeadFor returns what is known of path's branch, starting a read in
+// the background if nothing is known yet, or what is known is stale. A
+// folder that is not a repository is tried once per activation.
+func recentHeadFor(path string) *recentHeadState {
+	st := recentHeads[path]
+	if st == nil {
+		st = &recentHeadState{}
+		recentHeads[path] = st
+	}
+	if st.loading || (!st.stale && (st.ok || st.failed)) {
+		return st
+	}
+	st.stale = false
+	if _, _, remote := git.ParseLocation(path); remote {
+		// Reading a remote repository's branch would connect, and perhaps
+		// ask for a password, just to fill in the list.
+		st.failed = true
+		return st
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		st.failed = true
+		return st
+	}
+	st.loading = true
+	go func() {
+		repo, err := git.Open(path)
+		if err != nil {
+			model.Post(func() { st.loading, st.failed = false, true })
+			return
 		}
-		if info, err := os.Stat(path); err != nil || !info.IsDir() {
-			continue
+		head := repo.HeadInfo()
+		model.Post(func() {
+			st.head = recentHead{branch: head.Branch, ahead: head.Ahead, behind: head.Behind}
+			st.loading, st.ok, st.failed = false, true, false
+		})
+	}()
+	return st
+}
+
+// refreshRecentHeads marks the branches known as stale, so that the rows in
+// view read them again; the list may hold hundreds of repositories.
+func refreshRecentHeads() {
+	for _, st := range recentHeads {
+		if !st.loading {
+			st.stale = true
 		}
-		go func(path string) {
-			repo, err := git.Open(path)
-			if err != nil {
-				return
-			}
-			head := repo.HeadInfo()
-			model.Post(func() { recentHeads[path] = recentHead{branch: head.Branch, ahead: head.Ahead, behind: head.Behind} })
-		}(path)
 	}
 }
 
@@ -81,7 +120,7 @@ func openWelcome() {
 		welcomeClosedLast = len(shells) == 0
 	}
 	welcome = s
-	loadRecentHeads(settings.Get().Recent)
+	refreshRecentHeads()
 }
 
 // closeWelcome closes the welcome window once a repository opens.
@@ -153,11 +192,9 @@ func welcomeView(s *Shell, c *ui.Context) {
 						ui.Text(c, i18n.T("or choose Open Repository…, Clone Repository… or Open Repository over SSH…")).FontSize(t.FontSize - 1)
 					})
 				} else {
-					ui.Scroll(c.Key("recent-list")).Grow(1).Children(func() {
-						for ix, path := range recent {
-							recentRow(s, c, ix, path)
-						}
-					})
+					ui.List(c.Key("recent-list"), nil, len(recent), func(ix int) {
+						recentRow(s, c, ix, recent[ix])
+					}).Grow(1)
 				}
 				muted(c, i18n.T("Tip: drop a folder anywhere on this window to open it.")).Padding(8, 12, 0, 12)
 			})
@@ -214,8 +251,8 @@ func recentRow(s *Shell, c *ui.Context, ix int, path string) {
 			muted(c, where).SingleLine()
 		})
 		if exists {
-			if head, ok := recentHeads[path]; ok {
-				recentHeadCell(c, head)
+			if st := recentHeadFor(path); st.ok {
+				recentHeadCell(c, st.head)
 			}
 		}
 		if remote {

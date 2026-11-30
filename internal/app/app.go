@@ -94,7 +94,7 @@ func Run(requested string) error {
 			rw.tabs[rw.active].Model.RefreshIfStale()
 		}
 		if welcome != nil {
-			loadRecentHeads(settings.Get().Recent)
+			refreshRecentHeads()
 		}
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
