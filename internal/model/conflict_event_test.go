@@ -25,6 +25,11 @@ func TestConflictEventCarriesTheNewConflicts(t *testing.T) {
 		}
 	}
 	run("init", "-q", "-b", "main")
+	// The model's merge needs an identity, which the commits above pass
+	// per command; CI has no global one.
+	run("config", "user.name", "t")
+	run("config", "user.email", "t@t")
+	run("config", "commit.gpgsign", "false")
 	write("update\n")
 	run("add", ".")
 	run("commit", "-q", "-m", "init")
@@ -42,24 +47,37 @@ func TestConflictEventCarriesTheNewConflicts(t *testing.T) {
 	m := New(repo)
 	defer m.Close()
 
+	changed := make(chan struct{}, 4)
 	conflicts := make(chan struct{}, 1)
 	var seen int
 	var seenOp bool
 	m.Subscribe(func(e Event) {
-		if e.Kind != Conflicts {
-			return
+		switch e.Kind {
+		case Changed:
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		case Conflicts:
+			seen = len(m.Conflicts())
+			seenOp = m.Operation != nil
+			conflicts <- struct{}{}
 		}
-		seen = len(m.Conflicts())
-		seenOp = m.Operation != nil
-		conflicts <- struct{}{}
 	})
+	// Refresh once after subscribing, so its Changed event cannot have come
+	// before the subscription, and the model is done reading the clean
+	// repository before the merge.
+	m.Refresh()
+	select {
+	case <-changed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no refresh")
+	}
 
-	// The repository is clean, or the model has not read it yet: either way
-	// it holds no conflict before the merge.
 	Run(m, "Merge side", func(r *git.Repo) (string, error) { return r.Merge("side") })
 	select {
 	case <-conflicts:
-	case <-time.After(15 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no conflicts event")
 	}
 	if seen != 1 {
