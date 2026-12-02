@@ -149,6 +149,7 @@ func chooseRemoteDir(s *Shell, ssh *git.SSH) {
 	var folders []string
 	loading, opening, problem := true, false, ""
 	gen := 0
+	var foldersScroll ui.ScrollState
 	load := func(target string) {
 		target = strings.TrimSpace(target)
 		if target == "" {
@@ -175,6 +176,7 @@ func chooseRemoteDir(s *Shell, ssh *git.SSH) {
 	load(dir)
 	s.Open(&Dialog{Title: i18n.Tf("Choose a Directory on {}", ssh.Host), Width: 620, Body: func(c *ui.Context, d *Dialog) {
 		t := c.Theme()
+		d.Loading = loading
 		open := func() {
 			if loading || opening || dir == "" {
 				return
@@ -207,7 +209,9 @@ func chooseRemoteDir(s *Shell, ssh *git.SSH) {
 				load(dir)
 			}
 		})
-		ui.Scroll(c.Key("folders")).MaxHeight(300).Shrink(1).MinHeight(120).Border(1, t.Border).Radius(t.Radius).Padding(4).Children(func() {
+		foldersList := ui.Scroll(c.Key("folders")).MaxHeight(300).Shrink(1).MinHeight(120).Border(1, t.Border).Radius(t.Radius).Padding(4).TrackScroll(&foldersScroll)
+		d.FitScroll = func() (ui.Element, float32, float32) { return foldersList, foldersScroll.MaxY, 300 }
+		foldersList.Children(func() {
 			if loading {
 				muted(c, i18n.T("Loading…")).Padding(8)
 				return

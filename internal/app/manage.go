@@ -21,6 +21,7 @@ import (
 type reloader[T any] struct {
 	value   T
 	loaded  bool
+	pending bool
 	version uint64
 	status  int
 	gen     int
@@ -33,11 +34,12 @@ func (r *reloader[T]) sync(m *model.Model, load func() T) {
 	r.loaded, r.version, r.status = true, m.RefsVersion, len(m.Status)
 	r.gen++
 	gen := r.gen
+	r.pending = true
 	go func() {
 		v := load()
 		model.Post(func() {
 			if gen == r.gen {
-				r.value = v
+				r.value, r.pending = v, false
 			}
 		})
 	}()
@@ -77,12 +79,16 @@ func openWorktrees(ws *Workspace, branch string) {
 		path = suggestedPath(m.Repo, root, branch)
 	}
 	var trees reloader[[]git.Worktree]
+	var treesScroll ui.ScrollState
 	ws.Shell.Open(&Dialog{Title: i18n.T("Worktrees"), Width: 760, Body: func(c *ui.Context, d *Dialog) {
 		t := c.Theme()
 		trees.sync(m, func() []git.Worktree { w, _ := m.Repo.Worktrees(); return w })
+		d.Loading = trees.pending
 		muted(c, i18n.T("Each worktree is a folder with its own branch checked out, sharing this repository's history."))
 		prunable := false
-		ui.Scroll(c.Key("trees")).MaxHeight(300).Shrink(1).MinHeight(0).Border(1, t.Border).Radius(t.Radius).Padding(4).Children(func() {
+		treesList := ui.Scroll(c.Key("trees")).MaxHeight(300).Shrink(1).MinHeight(0).Border(1, t.Border).Radius(t.Radius).Padding(4).TrackScroll(&treesScroll)
+		d.FitScroll = func() (ui.Element, float32, float32) { return treesList, treesScroll.MaxY, 300 }
+		treesList.Children(func() {
 			for _, tree := range trees.value {
 				prunable = prunable || tree.Prunable
 				ui.Row(c.Key(tree.Path)).PaddingX(8).PaddingY(6).Gap(8).Children(func() {
@@ -176,6 +182,7 @@ func openWorktrees(ws *Workspace, branch string) {
 func openSubmodules(ws *Workspace) {
 	m := ws.Model
 	var subs reloader[[]git.Submodule]
+	var subsScroll ui.ScrollState
 	update := func(paths []string) {
 		label := i18n.T("Update submodules")
 		if len(paths) == 1 {
@@ -186,6 +193,7 @@ func openSubmodules(ws *Workspace) {
 	ws.Shell.Open(&Dialog{Title: i18n.T("Submodules"), Width: 680, Body: func(c *ui.Context, d *Dialog) {
 		t := c.Theme()
 		subs.sync(m, func() []git.Submodule { s, _ := m.Repo.Submodules(); return s })
+		d.Loading = subs.pending
 		needsUpdate := false
 		switch {
 		case subs.value == nil && !subs.loaded:
@@ -193,7 +201,9 @@ func openSubmodules(ws *Workspace) {
 		case len(subs.value) == 0:
 			muted(c, i18n.T("This repository has no submodules."))
 		default:
-			ui.Scroll(c.Key("subs")).MaxHeight(360).Shrink(1).MinHeight(0).Border(1, t.Border).Radius(t.Radius).Padding(4).Children(func() {
+			subsList := ui.Scroll(c.Key("subs")).MaxHeight(360).Shrink(1).MinHeight(0).Border(1, t.Border).Radius(t.Radius).Padding(4).TrackScroll(&subsScroll)
+			d.FitScroll = func() (ui.Element, float32, float32) { return subsList, subsScroll.MaxY, 360 }
+			subsList.Children(func() {
 				for _, sub := range subs.value {
 					state, color := i18n.T("up to date"), t.Success
 					switch sub.State {
@@ -237,11 +247,15 @@ func openSubmodules(ws *Workspace) {
 func openRemotes(ws *Workspace) {
 	m := ws.Model
 	var remotes reloader[[]git.Remote]
+	var remotesScroll ui.ScrollState
 	editing, name, url := "", "", ""
 	ws.Shell.Open(&Dialog{Title: i18n.T("Git Remotes"), Width: 720, Body: func(c *ui.Context, d *Dialog) {
 		t := c.Theme()
 		remotes.sync(m, func() []git.Remote { r, _ := m.Repo.Remotes(); return r })
-		ui.Scroll(c.Key("remotes")).MaxHeight(280).Shrink(1).MinHeight(0).Border(1, t.Border).Radius(t.Radius).Children(func() {
+		d.Loading = remotes.pending
+		remotesList := ui.Scroll(c.Key("remotes")).MaxHeight(280).Shrink(1).MinHeight(0).Border(1, t.Border).Radius(t.Radius).TrackScroll(&remotesScroll)
+		d.FitScroll = func() (ui.Element, float32, float32) { return remotesList, remotesScroll.MaxY, 280 }
+		remotesList.Children(func() {
 			if len(remotes.value) == 0 {
 				muted(c, i18n.T("No remotes")).Padding(12)
 			}

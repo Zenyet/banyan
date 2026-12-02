@@ -251,6 +251,7 @@ func openPalette(ws *Workspace) {
 	}
 	query := ""
 	selected := 0
+	var matchesScroll ui.ScrollState
 	ws.Shell.Open(&Dialog{Title: i18n.T("Find Action"), Width: 520, Body: func(c *ui.Context, d *Dialog) {
 		t := c.Theme()
 		var matches []Command
@@ -286,7 +287,9 @@ func openPalette(ws *Workspace) {
 		if input.Submitted() {
 			run(selected)
 		}
-		ui.Scroll(c.Key("matches")).MaxHeight(360).Shrink(1).MinHeight(0).Children(func() {
+		matchesList := ui.Scroll(c.Key("matches")).MaxHeight(360).Shrink(1).MinHeight(0).TrackScroll(&matchesScroll)
+		d.FitScroll = func() (ui.Element, float32, float32) { return matchesList, matchesScroll.MaxY, 360 }
+		matchesList.Children(func() {
 			if len(matches) == 0 {
 				muted(c, i18n.T("No matching commands")).Padding(8)
 			}
@@ -357,6 +360,7 @@ func openBranchSearch(ws *Workspace) {
 	}
 	query := ""
 	selected := 0
+	var branchesScroll ui.ScrollState
 	// reveal scrolls the chosen row into view after the keys moved it.
 	reveal := false
 	ws.Shell.Open(&Dialog{Title: i18n.T("Search Branch"), Width: 520, Body: func(c *ui.Context, d *Dialog) {
@@ -396,7 +400,9 @@ func openBranchSearch(ws *Workspace) {
 		if input.Submitted() {
 			run(selected)
 		}
-		ui.Scroll(c.Key("branches")).MaxHeight(360).Shrink(1).MinHeight(0).Children(func() {
+		branchesList := ui.Scroll(c.Key("branches")).MaxHeight(360).Shrink(1).MinHeight(0).TrackScroll(&branchesScroll)
+		d.FitScroll = func() (ui.Element, float32, float32) { return branchesList, branchesScroll.MaxY, 360 }
+		branchesList.Children(func() {
 			if len(matches) == 0 {
 				muted(c, i18n.T("No matching branches")).Padding(8)
 			}

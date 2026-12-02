@@ -56,6 +56,19 @@ type Dialog struct {
 	// blocked is whether a dialog over this one covers it, as a sheet
 	// does on macOS, where child windows are not modal.
 	blocked bool
+	// refit asks for one more frame after this one: Element.Bounds is the
+	// previous frame's, so a frame that shows what input or a refresh
+	// changed still measures the height before the change. The next frame
+	// measures the new height and fits the window to it.
+	refit bool
+	// FitScroll, when set, reports a scroll area whose content the window
+	// fits, how far that content scrolls, and the most height the area may
+	// take. A scroll area shrinks to the room its window leaves, so the
+	// root's height alone cannot tell how tall the body needs to be.
+	FitScroll func() (scroll ui.Element, maxY, max float32)
+	// Loading holds the window hidden while the body waits for data, so it
+	// first shows at the height of what it will show, not of a placeholder.
+	Loading bool
 }
 
 // Close closes the dialog, from its body or anywhere.
@@ -90,7 +103,14 @@ var dialogWindows = map[*mygo.Window]bool{}
 
 // invalidateWindows redraws every window of the app, dialogs included.
 func invalidateWindows() {
-	for w := range shells {
+	for w, s := range shells {
+		// A refresh may change a content-sized dialog's height; one frame
+		// shows the new body but measures the old one, so ask for another.
+		for _, d := range s.dialogs {
+			if d.win != nil && !d.Fill {
+				d.refit = true
+			}
+		}
 		w.Invalidate()
 	}
 	for w := range dialogWindows {
@@ -140,6 +160,16 @@ func (s *Shell) Open(d *Dialog) {
 	s.openNative(d)
 }
 
+// fittedHeight is the height a dialog needs when a scroll area shrinks to
+// the room the window leaves: the room around the area (rootH - scrollH)
+// plus the area's content (scrollH + maxY), up to the most it takes.
+func fittedHeight(rootH, scrollH, maxY, max float32) float32 {
+	if scrollH <= 0 || max <= 0 {
+		return rootH
+	}
+	return rootH - scrollH + min(scrollH+maxY, max)
+}
+
 // openNative shows d in a native child window, sized to its content once
 // that has laid out. On macOS it is a child window with the window's own
 // traffic lights, over a blocked parent; elsewhere the system makes it
@@ -150,8 +180,17 @@ func (s *Shell) openNative(d *Dialog) {
 		return
 	}
 	pb := parent.Bounds()
-	width := min(int(d.Width), max(pb.Width-80, 280))
-	maxHeight := max(pb.Height-120, 200)
+	// Fit to the shell's window, not the dialog this one stacks over: a
+	// merge tool over the Conflicts dialog is taller than the dialog, and
+	// a window limited to the dialog's height clips its content.
+	bounds := pb
+	if s.Win != nil {
+		if b := s.Win.Bounds(); b.Width > 0 && b.Height > 0 {
+			bounds = b
+		}
+	}
+	width := min(int(d.Width), max(bounds.Width-80, 280))
+	maxHeight := max(bounds.Height-120, 200)
 	modal := runtime.GOOS != "darwin"
 	if !modal {
 		if prev := s.topDialog(); prev != nil {
@@ -164,13 +203,31 @@ func (s *Shell) openNative(d *Dialog) {
 	var win *mygo.Window
 	var root ui.Element
 	shown := false
+	reveal := 0
 	var height, last float32
 	stable, frames := 0, 0
 	userSized := false
+	fitting := false
 	var fitAt time.Time
+	fitTo := func(h float32) {
+		height = h
+		fitAt = time.Now()
+		// Our resize is not the user's; OnResize may come during it.
+		fitting = true
+		win.SetContentSize(width, int(h))
+		fitting = false
+		if reveal > 0 {
+			// Still hidden: let the resize's frame draw before showing it.
+			reveal = 2
+		}
+		pb = parent.Bounds()
+		win.SetPosition(pb.X+(pb.Width-width)/2, pb.Y+(pb.Height-int(h))/2)
+	}
 	content := ui.View(func(c *ui.Context) {
 		applyTheme(c)
 		t := c.Theme()
+		d.FitScroll = nil
+		d.Loading = false
 		if c.Shortcut(0, ui.KeyEscape) {
 			d.dismiss()
 			return
@@ -186,6 +243,9 @@ func (s *Shell) openNative(d *Dialog) {
 			})
 		} else {
 			root = ui.Column(c).FillWidth().Padding(20).Gap(12).Background(t.Background).TextColor(t.Text)
+			// A click can change the body's height; Bounds is the previous
+			// frame's, so ask for another frame to measure the change.
+			root.ObserveInput(func(ui.InputEvent) { d.refit = true })
 			root.Children(func() {
 				d.Body(c, d)
 				if d.blocked {
@@ -203,6 +263,16 @@ func (s *Shell) openNative(d *Dialog) {
 		// of the content, and the window would grow from there.
 		frames++
 		if h := root.Bounds().H; h > 0 {
+			// A scroll area shrinks to the window, so the root measures the
+			// room left rather than the content: add back what the area
+			// scrolls, up to the most it takes.
+			if d.FitScroll != nil {
+				if scroll, maxY, max := d.FitScroll(); max > 0 {
+					if sh := scroll.Bounds().H; sh > 0 {
+						h = fittedHeight(h, sh, maxY, max)
+					}
+				}
+			}
 			h = min(h, float32(maxHeight))
 			if h < last-1 || h > last+1 {
 				stable = 0
@@ -211,23 +281,35 @@ func (s *Shell) openNative(d *Dialog) {
 			}
 			last = h
 			settled := stable >= 1 || frames >= 30
+			// A body waiting for data shows once it has it, or after half a
+			// second so a slow load does not keep the window hidden.
+			ready := settled && (!d.Loading || frames >= 30)
 			switch {
-			case !shown && settled:
+			case !shown && ready:
 				shown = true
-				height = h
-				fitAt = time.Now()
-				win.SetContentSize(width, int(h))
-				pb = parent.Bounds()
-				win.SetPosition(pb.X+(pb.Width-width)/2, pb.Y+(pb.Height-int(h))/2)
+				fitTo(h)
+				// The layer would stretch the frame drawn at the measuring
+				// size into the fitted one; let a frame draw at the new
+				// size before showing the window.
+				reveal = 2
+				c.AnimationFrame()
+			case shown && !userSized && (h < height-1 || h > height+1):
+				fitTo(h)
+			}
+		}
+		if reveal > 0 {
+			reveal--
+			if reveal == 0 {
 				win.SetOpacity(1)
 				win.Focus()
-			case shown && !userSized && (h < height-1 || h > height+1):
-				height = h
-				fitAt = time.Now()
-				win.SetContentSize(width, int(h))
-				pb = parent.Bounds()
-				win.SetPosition(pb.X+(pb.Width-width)/2, pb.Y+(pb.Height-int(h))/2)
+			} else {
+				c.AnimationFrame()
 			}
+		}
+		if d.refit {
+			// The body changed in this frame; measure it in the next.
+			d.refit = false
+			c.AnimationFrame()
 		}
 		if !shown {
 			// A hidden window may stop after the first frame; keep it
@@ -249,7 +331,11 @@ func (s *Shell) openNative(d *Dialog) {
 		opts.MinWidth, opts.MinHeight = 360, 240
 		opts.Opacity = 1
 	} else {
-		opts.Height = 120
+		// Lay the body out at the most height it may take, hidden and
+		// transparent, so a scroll area does not shrink to a small window
+		// and make the first measurement short: the window then shows at
+		// its content's height, without growing from there.
+		opts.Height = int(maxHeight)
 		opts.Hidden = true
 		opts.Opacity = 0
 		opts.MinWidth, opts.MinHeight = 320, 160
@@ -257,7 +343,7 @@ func (s *Shell) openNative(d *Dialog) {
 	win = mygo.NewWindow(opts)
 	if !d.Fill {
 		win.OnResize(func() {
-			if shown && time.Since(fitAt) > 150*time.Millisecond {
+			if shown && !fitting && time.Since(fitAt) > 150*time.Millisecond {
 				userSized = true
 			}
 		})

@@ -72,7 +72,7 @@ func checkForUpdates(manual bool) {
 	}
 	updateChecking = true
 	availableUpdate = nil
-	invalidateAllWindows()
+	invalidateWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -101,16 +101,9 @@ func checkForUpdates(manual bool) {
 					}
 				}
 			}
-			invalidateAllWindows()
+			invalidateWindows()
 		})
 	}()
-}
-
-// invalidateAllWindows redraws windows after the update state changes.
-func invalidateAllWindows() {
-	for w := range shells {
-		w.Invalidate()
-	}
 }
 
 // updateDialog is what the Software Update dialog shows, by pointer, so
@@ -218,7 +211,7 @@ func openUpdateDialog(s *Shell, st *updateDialog) {
 								if err != nil {
 									st.installing = false
 									st.err = err.Error()
-									invalidateAllWindows()
+									invalidateWindows()
 									return
 								}
 								quit()

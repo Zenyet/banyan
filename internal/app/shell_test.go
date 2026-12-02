@@ -33,3 +33,22 @@ func TestDialogClosesFromItsWindowButton(t *testing.T) {
 		t.Fatal("OnDismiss did not run")
 	}
 }
+
+func TestFittedHeightFollowsScrollContent(t *testing.T) {
+	// The content fits the scroll's room: the window keeps its height.
+	if got := fittedHeight(300, 200, 0, 580); got != 300 {
+		t.Errorf("fits: %v, want 300", got)
+	}
+	// The content scrolls beyond the room: add what it scrolls.
+	if got := fittedHeight(300, 200, 100, 580); got != 400 {
+		t.Errorf("scrolls: %v, want 400", got)
+	}
+	// The scroll takes no more than its most.
+	if got := fittedHeight(300, 200, 500, 580); got != 680 {
+		t.Errorf("capped: %v, want 680", got)
+	}
+	// Without a scroll area the root's height is the answer.
+	if got := fittedHeight(300, 0, 100, 580); got != 300 {
+		t.Errorf("no scroll: %v, want 300", got)
+	}
+}

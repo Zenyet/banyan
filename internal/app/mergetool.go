@@ -48,6 +48,8 @@ type mergeTool struct {
 	width     float32
 	paneWidth float32
 	hx        float32
+	// scroll is the rows' scroll area; the window follows its content.
+	scroll ui.ScrollState
 }
 
 // shown is a line as shown: without its ending, tabs as spaces.
@@ -244,7 +246,9 @@ func (mt *mergeTool) view(c *ui.Context, d *Dialog) {
 		ui.Box(c).Width(mergeGutter)
 		title(i18n.T("Theirs"), mt.theirs)
 	})
-	ui.Scroll(c.Key("rows")).MaxHeight(580).Shrink(1).MinHeight(0).Border(1, t.Border).Radius(t.Radius).Font(monoFont).Children(func() {
+	rows := ui.Scroll(c.Key("rows")).MaxHeight(580).Shrink(1).MinHeight(0).Border(1, t.Border).Radius(t.Radius).Font(monoFont).TrackScroll(&mt.scroll)
+	d.FitScroll = func() (ui.Element, float32, float32) { return rows, mt.scroll.MaxY, 580 }
+	rows.Children(func() {
 		line, ix := 1, 0
 		for si, seg := range mt.segments {
 			if seg.Conflict == nil {

@@ -487,15 +487,24 @@ func RunThen[T any](m *Model, label string, op func(*git.Repo) (T, error), onOK 
 		value      T
 		err        error
 		conflicted bool
+		status     []git.StatusEntry
+		state      git.RepoState
+		operation  *git.Operation
 	}
 	background(m, func() result {
 		v, err := op(repo)
+		var status []git.StatusEntry
 		conflicted := false
+		var state git.RepoState
+		var operation *git.Operation
 		if err != nil {
-			status, _ := repo.Status()
+			status, _ = repo.Status()
 			conflicted = slices.ContainsFunc(status, func(e git.StatusEntry) bool { return e.IsConflicted() })
+			if conflicted {
+				state, operation = repo.State(), repo.Operation()
+			}
 		}
-		return result{v, err, conflicted}
+		return result{v, err, conflicted, status, state, operation}
 	}, func(r result) {
 		m.Busy = ""
 		switch {
@@ -505,6 +514,10 @@ func RunThen[T any](m *Model, label string, op func(*git.Repo) (T, error), onOK 
 				onOK(r.value)
 			}
 		case r.conflicted:
+			// The dialog opens on this event, before the refresh below
+			// reads the repository: give it the operation's conflicts, not
+			// the ones of whatever was stopped before.
+			m.Status, m.State, m.Operation = r.status, r.state, r.operation
 			m.emit(Event{Kind: Conflicts, Text: label})
 		case onError != nil:
 			m.emit(onError(r.err))
