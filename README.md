@@ -280,6 +280,19 @@ go run . .         # run a debug build on this repository
 go test ./...      # graph layout, ref parsing, and git operations against throwaway repositories
 ```
 
+### Releasing
+
+Run `scripts/preflight.sh` first: it runs the tests on macOS and in Linux as CI does, and builds and smoke-tests the macOS bundle. Then push a `ci/release-<version>` branch to build all three packages without publishing, and tag that same commit only once it passes:
+
+```sh
+scripts/preflight.sh
+git push origin HEAD:ci/release-0.5.12
+# once the ci branch's Release run is green:
+git tag v0.5.12 && git push origin v0.5.12
+```
+
+A tag whose build fails published nothing: fix it and re-tag the same version, rather than bumping the version for every failed build.
+
 ### Project layout
 
 | File | Purpose |

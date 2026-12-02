@@ -255,6 +255,19 @@ go run . .         # 在本仓库上运行调试版本
 go test ./...      # 提交图布局、引用解析，以及在临时仓库上测试 git 操作
 ```
 
+### 发版
+
+先运行 `scripts/preflight.sh`：它会按 CI 的方式在 macOS 和 Linux 上跑测试，并构建、烟测 macOS 包。然后推一个 `ci/release-<version>` 分支，让三端包在不发布的情况下先构建一遍；等这个分支的 Release 跑绿后，再给同一个提交打 tag：
+
+```sh
+scripts/preflight.sh
+git push origin HEAD:ci/release-0.5.12
+# 等 ci 分支的 Release 跑绿后：
+git tag v0.5.12 && git push origin v0.5.12
+```
+
+tag 的构建失败时并没有发布任何东西：修好后重打同一个版本号即可，不要为每次失败构建升版本。
+
 ### 项目结构
 
 | 文件 | 用途 |
